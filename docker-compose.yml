@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: whatwechat
+      POSTGRES_PASSWORD: whatwechat
+      POSTGRES_DB: whatwechat
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U whatwechat"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    # брокер событий между узлами; состояние не хранит,
+    # его перезапуск не приводит к потере сообщений
+    image: redis:7-alpine
+
+  chat1: &chat
+    build: ./server
+    ports:
+      - "8001:8000"   # прямой доступ к node1 — для демо и отладки
+    cap_add:
+      - NET_ADMIN   # лаборатория: tc netem на интерфейсе узла
+    environment: &chat-env
+      DATABASE_URL: postgresql://whatwechat:whatwechat@db:5432/whatwechat
+      REDIS_URL: redis://redis:6379/0
+      NODE_ID: node1
+      NAIVE: ${NAIVE:-0}   # NAIVE=1 docker compose up — контрольный «наивный» прогон
+      IDLIST_LIMIT: ${IDLIST_LIMIT:-5000}   # для демо скрытой дырки: IDLIST_LIMIT=3 docker compose up
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  chat2:
+    <<: *chat
+    ports:
+      - "8002:8000"   # прямой доступ к node2 — для демо и отладки
+    environment:
+      <<: *chat-env
+      NODE_ID: node2   # единственное отличие узлов — имя
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "80:80"
+    depends_on:
+      - chat1
+      - chat2
+
+volumes:
+  pgdata:
