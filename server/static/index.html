@@ -55,6 +55,9 @@
   .file-card .fkind.seal { background: #2c3e50; }
   .file-card button { margin-top: 6px; padding: 4px 12px; background: #07c160; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-size: 13px; }
   .file-card .fstatus { font-size: 12px; color: #666; display: block; margin-top: 4px; }
+  .secret-cover { cursor: pointer; color: #8e44ad; font-style: italic; }
+  .burn-note { font-size: 11px; color: #e67e22; }
+  .seal-mark { font-size: 11px; }
 </style>
 </head>
 <body>
@@ -115,6 +118,31 @@ const winMin = {};            // chat_id -> нижняя граница окна
 const pending = new Map();    // message_id -> {data, timer} — неподтверждённые сообщения
 const seen = new Set();       // уже принятые message_id (идемпотентность на клиенте)
 
+// текстовые команды: /сжечь — сгорание через TTL после отображения;
+// /секрет — квитанция шлём один раз за сессию
+const BURN_TTL_MS = 60000;    // как BURN_TTL_S на сервере
+const burnScheduled = new Set();
+const revealedSecrets = new Set();
+
+function scheduleBurn(m) {
+  // сгорание запускает отображение сообщения (= прочтение)
+  if (burnScheduled.has(m.message_id)) return;
+  burnScheduled.add(m.message_id);
+  setTimeout(() => {
+    if (ws && ws.readyState === 1)
+      ws.send(JSON.stringify({type: "send", message_id: crypto.randomUUID(),
+                              chat_id: m.chat_id,
+                              text: `\x01BDEL|${m.message_id}`}));
+  }, BURN_TTL_MS);
+}
+
+// /печать для текста: невидимый водяной знак (32 бита id читающего)
+// из нулевой ширины U+200B/U+200C между U+2060 — как у файловой /печать
+function zwWatermark(uid) {
+  return "⁠" + uid.toString(2).padStart(32, "0").split("")
+    .map(b => b === "1" ? "‌" : "​").join("") + "⁠";
+}
+
 function noteSeen(m) {
   // учёт всех известных сообщений (даже фоновых): id -> метка.
   // По меткам клиент считает, сколько сообщений он видел ВНУТРИ окна
@@ -169,7 +197,13 @@ function enterApp() {
 // ---------- чаты ----------
 
 async function loadChats() {
-  const res = await api("/chats?user_id=" + user.user_id);
+  let res;
+  try {
+    res = await api("/chats?user_id=" + user.user_id);
+  } catch (e) {
+    return;   // узел перезагружается — список не очищаем
+  }
+  if (!res.chats) return;
   const list = $("chat-list");
   list.innerHTML = "";
   for (const c of res.chats) {
@@ -202,13 +236,46 @@ async function selectChat(id, name) {
   $("chat-title").textContent = name;
   typingUsers.clear();
   renderTyping();
+  let res;
+  try {
+    res = await api(`/history?chat_id=${id}&limit=50`);
+  } catch (e) {
+    return;   // узел недоступен — оставляем текущее содержимое как есть
+  }
   messages = [];
+  // история загружается заново: снимаем дедупликацию ПОКАЗА по этому чату,
+  // иначе ingest() примет ранее показанные сообщения за дубликаты и история
+  // не отрисуется. Оконные счётчики (seenIds/winMin/known) не трогаем —
+  // сверка продолжает работать с тем же состоянием.
+  for (const mid of (seenIds[id] || new Map()).keys()) seen.delete(mid);
   render();
-  const res = await api(`/history?chat_id=${id}&limit=50`);
   res.messages.forEach(ingest);
   render();
   loadChats();
 }
+
+// ---------- догрузка старой истории при прокрутке вверх (тест T12) ----------
+
+let loadingOlder = false;
+
+$("messages").addEventListener("scroll", async () => {
+  const box = $("messages");
+  if (box.scrollTop > 5 || !currentChat || loadingOlder) return;
+  // метка самого старого из загруженных сообщений — граница страницы
+  const oldest = messages.reduce((mn, m) =>
+    (m.lamport_ts !== Infinity && m.lamport_ts < mn) ? m.lamport_ts : mn,
+    Infinity);
+  if (oldest === Infinity) return;
+  loadingOlder = true;
+  const prevH = box.scrollHeight;
+  const res = await api(
+    `/history?chat_id=${currentChat}&before_ts=${oldest}&limit=50`);
+  if (res.messages && res.messages.length) {
+    res.messages.forEach(ingest);
+    render(prevH);   // сохраняем позицию прокрутки
+  }
+  loadingOlder = false;
+});
 
 // ---------- приём и отрисовка ----------
 
@@ -254,6 +321,11 @@ function parseSpecial(text) {
     return {type: "file", file_id: p[1], kind: p[2], name: p.slice(3).join("|")};
   if (p[0] === "O") return {type: "opened", file_id: p[1]};
   if (p[0] === "B") return {type: "burned", file_id: p[1]};
+  // текстовые версии команд: секрет / сжечь / печать
+  if (p[0] === "SEC") return {type: "sectext", text: p.slice(1).join("|")};
+  if (p[0] === "BT") return {type: "burntext", text: p.slice(1).join("|")};
+  if (p[0] === "SEAL") return {type: "sealtext", text: p.slice(1).join("|")};
+  if (p[0] === "OSEC") return {type: "secretopened"};
   return null;
 }
 
@@ -281,7 +353,7 @@ function ingest(m) {
   known[m.chat_id] = Math.max(known[m.chat_id] || 0, m.lamport_ts);
 }
 
-function render() {
+function render(keepTop) {
   // единый порядок у всех участников: (lamport_ts, sender_id)
   messages.sort((a, b) => (a.lamport_ts - b.lamport_ts) || (a.sender_id - b.sender_id));
   const fidx = buildFileIndex();
@@ -294,13 +366,56 @@ function render() {
     const ts = m.lamport_ts === Infinity ? "…" : m.lamport_ts;
     const state = m.pending ? '<span class="state">…</span>' : "";
     if (s && s.type !== "file") {
-      // служебное событие — компактная системная строка по центру
-      const f = fidx[s.file_id];
-      const name = f ? ` «${escapeHtml(f.name)}»` : "";
-      div.className = "msg sys";
-      div.textContent = s.type === "opened"
-        ? `🔓 ${m.sender_name} открыл${name || " файл"} · #${ts}`
-        : `🔥 файл${name} уничтожен · #${ts}`;
+      if (s.type === "sectext") {
+        // /секрет: отправителю — открытый текст, получателю — маска;
+        // клик открывает и шлёт квитанцию (один раз за сессию)
+        if (self) {
+          div.className = "msg self";
+          div.innerHTML =
+            `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+            `${escapeHtml(s.text)} <span class="seal-mark">🔒</span>${state}`;
+        } else {
+          div.className = "msg";
+          div.innerHTML =
+            `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+            `<span class="secret-cover">🔒 Секретное сообщение — ` +
+            `нажмите, чтобы прочитать</span>${state}`;
+          div.querySelector(".secret-cover").onclick = (ev) => {
+            ev.target.textContent = s.text;
+            if (!revealedSecrets.has(m.message_id)) {
+              revealedSecrets.add(m.message_id);
+              sendMessage(`\x01OSEC|${m.message_id}`);
+            }
+          };
+        }
+      } else if (s.type === "burntext") {
+        // /сжечь: сгорание через TTL после отображения
+        div.className = "msg" + (self ? " self" : "");
+        div.innerHTML =
+          `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+          `🔥 ${escapeHtml(s.text)} ` +
+          `<span class="burn-note">(сгорит через ${BURN_TTL_MS / 1000} с)</span>${state}`;
+        scheduleBurn(m);
+      } else if (s.type === "sealtext") {
+        // /печать: у читающего в текст встраивается невидимый знак с его id
+        div.className = "msg" + (self ? " self" : "");
+        div.innerHTML =
+          `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+          `${escapeHtml(s.text)} <span class="seal-mark">🖨</span>` +
+          `${self ? "" : zwWatermark(user.user_id)}${state}`;
+      } else if (s.type === "secretopened") {
+        div.className = "msg sys";
+        div.textContent =
+          `🔓 ${m.sender_name} прочитал(а) секретное сообщение · #${ts}`;
+      } else {
+        // служебное событие — компактная системная строка по центру
+        const f = fidx[s.file_id];
+        const name = f ? ` «${escapeHtml(f.name)}»` : "";
+        div.className = "msg sys";
+        div.textContent = s.type === "opened"
+          ? `🔓 ${m.sender_name} открыл${name || " файл"} · #${ts}`
+          : `🔥 файл${name} уничтожен · #${ts}`;
+      }
     } else if (s) {
       // карточка файла
       const k = FILE_KINDS[s.kind] || {icon: "📎", label: s.kind};
@@ -330,12 +445,26 @@ function render() {
     }
     box.appendChild(div);
   }
-  box.scrollTop = box.scrollHeight;
+  // keepTop — прежняя высота контента: после догрузки старой истории
+  // оставляем вьюпорт на тех же сообщениях, а не прыгаем вниз
+  box.scrollTop = keepTop ? box.scrollHeight - keepTop : box.scrollHeight;
 }
 
 function escapeHtml(s) {
   return s.replace(/[&<>"']/g, c =>
     ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+// событие «сообщение сгорело» — убираем его из истории на экране
+function onDel(data) {
+  const i = messages.findIndex(m => m.message_id === data.message_id);
+  if (i >= 0) {
+    messages.splice(i, 1);
+    render();
+  }
+  const map = seenIds[data.chat_id];
+  if (map) map.delete(data.message_id);
+  seen.delete(data.message_id);
 }
 
 // ---------- соединение ----------
@@ -344,6 +473,9 @@ function connect() {
   ws = new WebSocket(`ws://${location.host}/ws?user_id=${user.user_id}`);
   ws.onopen = () => {
     $("status").classList.add("online");
+    // после переподключения освежаем список чатов и историю текущего
+    loadChats();
+    if (currentChat) selectChat(currentChat, $("chat-title").textContent);
     sendHeartbeat();  // при подключении сразу сверяемся и догружаем пропущенное
   };
   ws.onclose = () => {
@@ -357,6 +489,7 @@ function connect() {
     else if (data.type === "sync") data.messages.forEach(onMessage);
     else if (data.type === "idlist") onIdList(data);
     else if (data.type === "win") onWin(data);
+    else if (data.type === "del") onDel(data);
     else if (data.type === "hb_ack") onHbAck(data);
     else if (data.type === "netsummary") renderNet(data.rows);
     else if (data.type === "typing") onTyping(data);
@@ -431,6 +564,31 @@ $("send-form").onsubmit = (e) => {
   e.preventDefault();
   let text = $("text").value.trim();
   if (!text || !currentChat) return;
+  // файловая команда без текста: то же действие, что и кнопка 📎 —
+  // открываем выбор файла, а пустую «команду» в чат не отправляем
+  const kinds = {"/секрет": "secret", "/сжечь": "burn", "/печать": "seal"};
+  if (kinds[text] !== undefined) {
+    pendingFileKind = kinds[text];
+    $("text").value = "";
+    sendTyping("");
+    $("file-input").click();
+    return;
+  }
+  // текстовые версии команд: /секрет, /сжечь, /печать <текст> —
+  // тот же эффект, что и у файловых версий, но для сообщения
+  const tcmd = {"/секрет ": ["\x01SEC|", " 🔒"],
+                "/сжечь ": ["\x01BT|", " 🔥"],
+                "/печать ": ["\x01SEAL|", " 🖨"]};
+  for (const [prefix, [wire, mark]] of Object.entries(tcmd)) {
+    if (text.startsWith(prefix)) {
+      const plain = text.slice(prefix.length).trim();
+      if (!plain) return;
+      $("text").value = "";
+      sendTyping("");
+      sendMessage(wire + plain, plain + mark);
+      return;
+    }
+  }
   $("text").value = "";
   sendTyping("");
   let display = null;

@@ -45,6 +45,16 @@ async def _publish(event: dict):
         pass
 
 
+async def _best_effort(coro, timeout=1.0):
+    """Redis-операция, не обязательная для конвейера сообщений
+    (присутствие, сводка телеметрии). Redis недоступен или «замёрз» —
+    пропускаем за таймаут: система продолжает работать на сверке."""
+    try:
+        await asyncio.wait_for(coro, timeout)
+    except Exception:
+        pass
+
+
 GENERAL_CHAT_ID = 1   # общий групповой чат (создаётся в init.sql)
 MAX_TEXT = 4000       # ограничение длины сообщения из ТЗ
 SYNC_LIMIT = 500      # сколько сообщений догружаем за одну сверку
@@ -166,8 +176,10 @@ async def create_direct(data: DirectChatIn):
 
 
 @app.get("/history")
-async def history(chat_id: int, limit: int = 50):
-    """Последние сообщения чата в едином порядке (lamport_ts, sender_id)."""
+async def history(chat_id: int, limit: int = 50, before_ts: int = 0):
+    """Последние сообщения чата в едином порядке (lamport_ts, sender_id).
+    before_ts — пагинация вглубь истории: вернуть сообщения СТАРШЕ этой
+    метки (клиент запрашивает при прокрутке вверх, см. тест T12)."""
     limit = max(1, min(limit, 200))
     async with pool.acquire() as con:
         rows = await con.fetch(
@@ -175,10 +187,10 @@ async def history(chat_id: int, limit: int = 50):
             SELECT message_id::text AS message_id, chat_id, sender_id,
                    sender_name, text, lamport_ts
             FROM messages
-            WHERE chat_id = $1
+            WHERE chat_id = $1 AND ($2 = 0 OR lamport_ts < $2)
             ORDER BY lamport_ts DESC, sender_id DESC
-            LIMIT $2
-            """, chat_id, limit)
+            LIMIT $3
+            """, chat_id, before_ts, limit)
     return {"messages": [dict(r) for r in reversed(rows)]}
 
 
@@ -283,7 +295,9 @@ async def index():
 async def ws_endpoint(ws: WebSocket, user_id: int):
     await ws.accept()
     connections[user_id] = ws
-    await presence_changed()
+    # присутствие — best-effort: недоступный Redis не должен мешать
+    # клиенту начать обмен сообщениями (раздел 6.3 ТР)
+    await _best_effort(presence_changed())
     try:
         while True:
             data = await ws.receive_json()
@@ -320,7 +334,7 @@ async def ws_endpoint(ws: WebSocket, user_id: int):
     finally:
         if connections.get(user_id) is ws:
             del connections[user_id]
-            await presence_changed()
+            await _best_effort(presence_changed())
 
 
 # ---------- Присутствие (кто онлайн) ----------
@@ -387,6 +401,27 @@ async def handle_send(ws: WebSocket, user_id: int, data: dict):
         return
     text = str(data.get("text", ""))[:MAX_TEXT]
     if not text:
+        return
+
+    # самоуничтожение ТЕКСТА (/сжечь): клиент прочитал сообщение, выждал
+    # TTL и просит его сжечь. Запрос не храним: удаляем целевое сообщение
+    # и рассылаем событие del, чтобы все клиенты убрали его с экрана.
+    if text.startswith("\x01BDEL|"):
+        try:
+            target = uuid.UUID(text[6:].split("|")[0])
+        except (ValueError, IndexError):
+            target = None
+        if target is not None:
+            async with pool.acquire() as con:
+                row = await con.fetchrow(
+                    "DELETE FROM messages WHERE message_id = $1 AND chat_id = $2 "
+                    "RETURNING chat_id", target, chat_id)
+            if row:
+                ev = {"chat_id": chat_id, "message_id": str(target)}
+                await _publish({"del": ev})
+                await deliver_del_local(ev)
+        await ws.send_json({"type": "ack", "message_id": str(mid),
+                            "lamport_ts": 0})
         return
 
     async with pool.acquire() as con:
@@ -487,6 +522,15 @@ async def deliver_local(msg: dict):
                 pass
 
 
+async def deliver_del_local(ev: dict):
+    """Событие «сообщение сгорело» — локальным клиентам этого узла."""
+    for peer in list(connections.values()):
+        try:
+            await peer.send_json({"type": "del", **ev})
+        except Exception:
+            pass
+
+
 # ---------- Телеметрия (сетевой трек) ----------
 
 async def update_telemetry(user_id: int, stats: dict):
@@ -566,6 +610,8 @@ async def subscriber():
                     continue
                 if "msg" in event:
                     await deliver_local(event["msg"])
+                elif "del" in event:         # сообщение сгорело (текст /сжечь)
+                    await deliver_del_local(event["del"])
                 elif "telemetry" in event:   # замер клиента другого узла
                     te = event["telemetry"]
                     telemetry[te["user_id"]] = te["stats"]
@@ -654,15 +700,32 @@ async def sync_user(ws: WebSocket, user_id: int, known: dict, counts: dict):
                 continue
             missed = None
             if max_ts > known_ts:
-                missed = await con.fetch(
-                    """
-                    SELECT message_id::text AS message_id, chat_id, sender_id,
-                           sender_name, text, lamport_ts
-                    FROM messages
-                    WHERE chat_id = $1 AND lamport_ts > $2
-                    ORDER BY lamport_ts, sender_id
-                    LIMIT $3
-                    """, chat_id, known_ts, SYNC_LIMIT)
+                if client_cnt is None:
+                    # Первое подключение (у клиента нет оконного счётчика):
+                    # не выкачиваем историю с начала времён — только окно
+                    # сверки (lamport_ts >= win_min_ts). Более старые
+                    # сообщения пользователь дочитает через /history
+                    # (прокрутка вверх, тест T12).
+                    missed = await con.fetch(
+                        """
+                        SELECT message_id::text AS message_id, chat_id, sender_id,
+                               sender_name, text, lamport_ts
+                        FROM messages
+                        WHERE chat_id = $1 AND lamport_ts >= $2
+                          AND lamport_ts > $3
+                        ORDER BY lamport_ts, sender_id
+                        LIMIT $4
+                        """, chat_id, win_min_ts, known_ts, SYNC_LIMIT)
+                else:
+                    missed = await con.fetch(
+                        """
+                        SELECT message_id::text AS message_id, chat_id, sender_id,
+                               sender_name, text, lamport_ts
+                        FROM messages
+                        WHERE chat_id = $1 AND lamport_ts > $2
+                        ORDER BY lamport_ts, sender_id
+                        LIMIT $3
+                        """, chat_id, known_ts, SYNC_LIMIT)
             if missed:
                 await ws.send_json({"type": "sync", "chat_id": chat_id,
                                     "messages": [dict(m) for m in missed]})

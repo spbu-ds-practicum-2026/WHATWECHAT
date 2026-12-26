@@ -61,3 +61,8 @@ CREATE SEQUENCE IF NOT EXISTS lamport_seq START 1;
 -- общий групповой чат, в который попадает каждый пользователь при входе
 INSERT INTO chats (id, name, is_group) VALUES (1, 'Общий чат', TRUE)
 ON CONFLICT (id) DO NOTHING;
+
+-- после вставки с явным id = 1 счётчик SERIAL остаётся на месте и первый
+-- личный чат упал бы с конфликтом первичного ключа — двигаем последовательность
+SELECT setval(pg_get_serial_sequence('chats', 'id'),
+              (SELECT MAX(id) FROM chats));
