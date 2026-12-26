@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>/щит — лаборатория самовосстановления</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: system-ui, sans-serif; background: #F7F3E8; color: #27231F; padding: 32px 16px 64px; }
+  main { max-width: 920px; margin: 0 auto; }
+  header h1 { font-size: 30px; }
+  header .accent { color: #8C3B36; }
+  header p { color: #6b6455; margin-top: 8px; font-size: 15px; line-height: 1.5; }
+  .rule { height: 1px; background: #D8D0C0; margin: 18px 0; }
+  .big { font-size: 44px; font-weight: 700; color: #8C3B36; }
+  section { margin-top: 28px; }
+  h2 { font-size: 18px; margin-bottom: 10px; }
+  h2 .num { color: #8C3B36; margin-right: 8px; }
+  textarea { width: 100%; height: 64px; padding: 10px; font-size: 16px; border: 1px solid #D8D0C0; border-radius: 6px; background: #fff; resize: vertical; }
+  button { padding: 9px 20px; background: #8C3B36; color: #F7F3E8; border: 0; border-radius: 6px; font-size: 15px; cursor: pointer; }
+  button.ghost { background: transparent; color: #8C3B36; border: 1px solid #8C3B36; }
+  button:disabled { opacity: .4; cursor: default; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; min-height: 36px; }
+  .tile { width: 34px; height: 34px; display: flex; align-items: center; justify-content: center;
+          font-size: 18px; background: #fff; border: 1px solid #27231F; }
+  .tile.parity { background: #EFE7D6; border-color: #8C3B36; }
+  .tile.bad { background: #8C3B36; color: #F7F3E8; border-color: #8C3B36; }
+  .tile.fixed { background: #3f7a52; color: #F7F3E8; border-color: #3f7a52; }
+  .legend { font-size: 12px; color: #6b6455; margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap; }
+  .legend .sw { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; border: 1px solid #27231F; background:#fff; }
+  .legend .sw.p { background: #EFE7D6; border-color: #8C3B36; }
+  .legend .sw.b { background: #8C3B36; border-color: #8C3B36; }
+  .legend .sw.f { background: #3f7a52; border-color: #3f7a52; }
+  .stats { font-size: 15px; line-height: 1.6; margin-top: 10px; }
+  .stats strong { color: #8C3B36; }
+  .result { font-size: 18px; padding: 12px 16px; background: #fff; border: 1px solid #D8D0C0; border-radius: 6px; margin-top: 10px; min-height: 24px; }
+  .result.ok { border-color: #3f7a52; }
+  .result.fail { border-color: #8C3B36; color: #8C3B36; }
+  input[type=range] { width: 220px; }
+  footer { margin-top: 40px; font-size: 12px; color: #9B9489; }
+  label { font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span class="accent">/щит</span> — сообщение, которое чинит себя само</h1>
+    <p>Поле GF(2<sup>12</sup>) содержит ровно <strong>4096</strong> элементов — столько же,
+    сколько иероглифов в блоке U+4E00–U+5DFF. Поэтому <strong>1 иероглиф = 12 бит</strong>:
+    алфавит сообщения — это и есть алфавит кода Рида–Соломона.</p>
+  </header>
+  <div class="rule"></div>
+
+  <section>
+    <h2><span class="num">1</span>Текст → иероглифы с избыточностью</h2>
+    <textarea id="src">Привет, распределённые системы!</textarea>
+    <div class="row">
+      <button id="enc">Кодировать</button>
+      <span class="stats" id="enc-stats"></span>
+    </div>
+    <div class="legend">
+      <span><span class="sw"></span>информационные (8 в блоке)</span>
+      <span><span class="sw p"></span>проверочные (12 в блоке)</span>
+      <span><span class="sw b"></span>искажён каналом</span>
+      <span><span class="sw f"></span>восстановлен</span>
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section>
+    <h2><span class="num">2</span>Канал вносит ошибки</h2>
+    <div class="row">
+      <label>Доля искажённых иероглифов: <strong id="rate-label">20%</strong></label>
+      <input type="range" id="rate" min="0" max="40" value="20">
+      <button id="corrupt" disabled>Исказить</button>
+      <span class="stats" id="cor-stats"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="num">3</span>Приёмник восстанавливает — без повторной передачи</h2>
+    <div class="row">
+      <button id="heal" disabled>Восстановить</button>
+      <button id="reset" class="ghost">Сбросить</button>
+    </div>
+    <div class="stats" id="heal-stats"></div>
+    <div class="result" id="result">—</div>
+  </section>
+
+  <footer>WHATWECHAT · Основы распределённых вычислений · код Рида–Соломона поверх GF(2¹²), блок 8+12, исправляет до 6 ошибок в блоке</footer>
+</main>
+
+<script>
+"use strict";
+// ---------- тот же кодек, что и в клиенте мессенджера (shield.js) ----------
+const POLY = 0x1053, ORDER = 4096, MAX = 4095;
+const K = 8, NP = 12, N = K + NP, T = NP / 2, BASE = 0x4e00, MARK = "盾";
+const EXP = new Uint16Array(ORDER * 2), LOG = new Uint16Array(ORDER);
+(function () { let x = 1;
+  for (let i = 0; i < MAX; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & ORDER) x ^= POLY; }
+  for (let i = MAX; i < ORDER * 2; i++) EXP[i] = EXP[i - MAX]; })();
+const mul = (a, b) => (a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]]);
+const div = (a, b) => (a === 0 ? 0 : EXP[(LOG[a] + MAX - LOG[b]) % MAX]);
+function polyEval(p, x) { let r = 0; for (const c of p) r = mul(r, x) ^ c; return r; }
+function polyMul(p, q) { const r = new Array(p.length + q.length - 1).fill(0);
+  for (let i = 0; i < p.length; i++) for (let j = 0; j < q.length; j++) r[i + j] ^= mul(p[i], q[j]); return r; }
+const G = (function () { let g = [1];
+  for (let i = 1; i <= NP; i++) g = polyMul(g, [1, EXP[i]]); return g; })();
+function rsEncode(data) { const msg = data.concat(new Array(NP).fill(0));
+  for (let i = 0; i < K; i++) { const coef = msg[i];
+    if (coef !== 0) for (let j = 1; j < G.length; j++) msg[i + j] ^= mul(G[j], coef); }
+  return data.concat(msg.slice(K)); }
+function syndromes(cw) { const s = [];
+  for (let i = 1; i <= NP; i++) s.push(polyEval(cw, EXP[i])); return s; }
+function berlekampMassey(synd) { let C = [1], B = [1], L = 0, m = 1, b = 1;
+  for (let n = 0; n < synd.length; n++) { let d = synd[n];
+    for (let i = 1; i <= L; i++) d ^= mul(C[i], synd[n - i]);
+    if (d === 0) { m++; continue; }
+    const coef = div(d, b);
+    const padded = new Array(Math.max(C.length, B.length + m)).fill(0);
+    C.forEach((c, i) => (padded[i] = c));
+    for (let i = 0; i < B.length; i++) padded[i + m] ^= mul(coef, B[i]);
+    if (2 * L <= n) { B = C; b = d; L = n + 1 - L; m = 1; } else { m++; } C = padded; }
+  return C; }
+function chienSearch(C) { const pos = [];
+  for (let j = 0; j < N; j++) if (polyEval(C, EXP[N - 1 - j]) === 0) pos.push(j); return pos; }
+function solveMagnitudes(synd, pos) { const L = pos.length; const A = [];
+  for (let r = 0; r < L; r++) { const row = [];
+    for (let c = 0; c < L; c++) row.push(EXP[((r + 1) * (N - 1 - pos[c])) % MAX]);
+    row.push(synd[r]); A.push(row); }
+  for (let col = 0; col < L; col++) { let pivot = -1;
+    for (let r = col; r < L; r++) if (A[r][col] !== 0) { pivot = r; break; }
+    if (pivot < 0) return null;
+    [A[col], A[pivot]] = [A[pivot], A[col]];
+    const inv = EXP[(MAX - LOG[A[col][col]]) % MAX];
+    for (let c = col; c <= L; c++) A[col][c] = mul(A[col][c], inv);
+    for (let r = 0; r < L; r++) { if (r === col || A[r][col] === 0) continue;
+      const f = A[r][col]; for (let c = col; c <= L; c++) A[r][c] ^= mul(f, A[col][c]); } }
+  return A.map((row) => row[L]); }
+function rsDecode(cw) { const synd = syndromes(cw);
+  if (synd.every((s) => s === 0)) return cw.slice();
+  const C = berlekampMassey(synd); const pos = chienSearch(C);
+  if (pos.length === 0 || pos.length > T || pos.length !== C.length - 1) return null;
+  const mag = solveMagnitudes(synd, pos); if (mag === null) return null;
+  const out = cw.slice(); pos.forEach((p, i) => (out[p] ^= mag[i]));
+  if (!syndromes(out).every((s) => s === 0)) return null; return out; }
+function textToSymbols(text) { const bytes = new TextEncoder().encode(text);
+  if (bytes.length === 0 || bytes.length > 0xfff) return null;
+  const symbols = [(bytes.length >> 12) & 0xfff, bytes.length & 0xfff];
+  let acc = 0, bits = 0;
+  for (const byte of bytes) { acc = (acc << 8) | byte; bits += 8;
+    while (bits >= 12) { bits -= 12; symbols.push((acc >> bits) & 0xfff); } }
+  if (bits > 0) symbols.push((acc << (12 - bits)) & 0xfff);
+  return { symbols, nbytes: bytes.length }; }
+function symbolsToText(symbols, nbytes) { const data = symbols.slice(2);
+  const bytes = []; let acc = 0, bits = 0;
+  for (const s of data) { acc = (acc << 12) | s; bits += 12;
+    while (bits >= 8 && bytes.length < nbytes) { bits -= 8; bytes.push((acc >> bits) & 0xff); }
+    if (bytes.length >= nbytes) break; }
+  if (bytes.length < nbytes) return null;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes)); }
+  catch { return null; } }
+
+// ---------- лаборатория ----------
+const $ = (id) => document.getElementById(id);
+let pristine = [];   // эталонные кодовые слова (плоский массив символов)
+let current = [];    // то, что «пришло по каналу»
+let nbytes = 0;
+let corrupted = [];  // индексы искажённых позиций
+
+function renderTiles(fixedSet) {
+  const box = $("tiles");
+  box.innerHTML = "";
+  current.forEach((s, i) => {
+    const d = document.createElement("div");
+    const isParity = (i % N) >= K;
+    d.className = "tile" + (isParity ? " parity" : "");
+    if (fixedSet && fixedSet.has(i)) d.className += " fixed";
+    else if (corrupted.includes(i)) d.className += " bad";
+    d.textContent = String.fromCharCode(BASE + s);
+    d.title = `позиция ${i} · символ ${s}`;
+    box.appendChild(d);
+  });
+}
+
+$("enc").onclick = () => {
+  const t = textToSymbols($("src").value.trim());
+  if (!t) { alert("Текст пуст или слишком длинный"); return; }
+  nbytes = t.nbytes;
+  pristine = [];
+  for (let i = 0; i < t.symbols.length; i += K) {
+    const block = t.symbols.slice(i, i + K);
+    while (block.length < K) block.push(0);
+    pristine = pristine.concat(rsEncode(block));
+  }
+  current = pristine.slice();
+  corrupted = [];
+  renderTiles(null);
+  const blocks = pristine.length / N;
+  $("enc-stats").innerHTML =
+    `${nbytes} байт → <strong>${pristine.length} иероглифов</strong> ` +
+    `(${blocks} блок(а) × ${N}: данные + проверочные)`;
+  $("cor-stats").textContent = "";
+  $("heal-stats").textContent = "";
+  $("result").textContent = "—";
+  $("result").className = "result";
+  $("corrupt").disabled = false;
+  $("heal").disabled = true;
+};
+
+$("rate").oninput = () => { $("rate-label").textContent = $("rate").value + "%"; };
+
+$("corrupt").onclick = () => {
+  const rate = parseInt($("rate").value) / 100;
+  current = pristine.slice();
+  corrupted = [];
+  for (let i = 0; i < current.length; i++) {
+    if (Math.random() < rate) {
+      let r;
+      do { r = Math.floor(Math.random() * ORDER); } while (r === current[i]);
+      current[i] = r;
+      corrupted.push(i);
+    }
+  }
+  renderTiles(null);
+  $("cor-stats").innerHTML = `искажено <strong>${corrupted.length}</strong> из ${current.length} иероглифов`;
+  $("heal-stats").textContent = "";
+  $("result").textContent = "—";
+  $("result").className = "result";
+  $("heal").disabled = false;
+};
+
+$("heal").onclick = () => {
+  const fixed = new Set();
+  let healedBlocks = 0, failedBlocks = 0, fixedCount = 0;
+  const recoveredSymbols = [];
+  let ok = true;
+  for (let i = 0; i < current.length; i += N) {
+    const block = current.slice(i, i + N);
+    const dec = rsDecode(block);
+    if (dec === null) { ok = false; failedBlocks++; recoveredSymbols.push(...block); continue; }
+    healedBlocks++;
+    dec.forEach((s, j) => {
+      const gi = i + j;
+      if (s !== current[gi]) { fixed.add(gi); fixedCount++; }
+    });
+    recoveredSymbols.push(...dec.slice(0, K));
+  }
+  const text = ok ? symbolsToText(recoveredSymbols, nbytes) : null;
+  current = current.map((s, i) => fixed.has(i) ? pristine[i] : s);
+  renderTiles(fixed);
+  if (ok && text !== null) {
+    $("heal-stats").innerHTML =
+      `алгебра нашла и исправила <strong>${fixedCount}</strong> ошибок ` +
+      `(повторных передач: <strong>0</strong>)`;
+    $("result").textContent = text;
+    $("result").className = "result ok";
+  } else {
+    $("heal-stats").innerHTML =
+      `в ${failedBlocks} блок(е) ошибок больше ${T} — за пределами кода`;
+    $("result").textContent = "не восстановлено: снизьте долю искажений и попробуйте снова";
+    $("result").className = "result fail";
+  }
+};
+
+$("reset").onclick = () => { $("enc").onclick(); };
+
+// авто-кодирование при вводе
+let deb = null;
+$("src").addEventListener("input", () => {
+  clearTimeout(deb);
+  deb = setTimeout(() => $("enc").onclick(), 400);
+});
+$("enc").onclick();
+</script>
+</body>
+</html>

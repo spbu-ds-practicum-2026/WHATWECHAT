@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>WHATWECHAT</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: system-ui, sans-serif; background: #e8e8e8; height: 100vh; display: flex; }
+  #login-view { margin: auto; background: #fff; padding: 32px; border-radius: 12px; width: 320px; box-shadow: 0 4px 24px rgba(0,0,0,.12); }
+  #login-view h1 { font-size: 22px; margin-bottom: 16px; color: #07c160; }
+  #login-view input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; margin-bottom: 12px; font-size: 15px; }
+  #login-view button { width: 100%; padding: 10px; background: #07c160; color: #fff; border: 0; border-radius: 8px; font-size: 15px; cursor: pointer; }
+  #app-view { display: flex; width: 100%; height: 100%; }
+  aside { width: 260px; background: #2e2e2e; color: #eee; display: flex; flex-direction: column; }
+  aside header { padding: 14px; font-weight: 600; }
+  #status { width: 10px; height: 10px; border-radius: 50%; background: #e74c3c; display: inline-block; margin-right: 6px; }
+  #status.online { background: #07c160; }
+  #chat-list { flex: 1; overflow-y: auto; }
+  .chat-item { padding: 12px 14px; cursor: pointer; border-bottom: 1px solid #3a3a3a; }
+  .chat-item:hover { background: #3a3a3a; }
+  .chat-item.active { background: #454545; }
+  #new-chat { margin: 10px; padding: 8px; background: transparent; color: #07c160; border: 1px solid #07c160; border-radius: 8px; cursor: pointer; }
+  #online-box { border-top: 1px solid #3a3a3a; padding: 10px 14px; max-height: 35%; overflow-y: auto; }
+  #online-box h4 { font-size: 12px; color: #888; font-weight: 600; margin-bottom: 6px; }
+  .online-item { padding: 4px 0; font-size: 14px; color: #ddd; }
+  .online-item::before { content: "●"; color: #07c160; margin-right: 8px; font-size: 10px; }
+  .online-item.self { color: #95ec69; }
+  #logout { margin: 0 10px 10px; padding: 6px; background: transparent; color: #888; border: 1px solid #555; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  #logout:hover { color: #fff; border-color: #888; }
+  #net-btn { margin: 0 10px 10px; padding: 6px; background: transparent; color: #6cf; border: 1px solid #46c; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  #net-panel { position: fixed; top: 12px; right: 12px; background: #2e2e2e; color: #eee; padding: 14px; border-radius: 10px; box-shadow: 0 4px 24px rgba(0,0,0,.35); z-index: 10; }
+  #net-panel h3 { font-size: 14px; margin-bottom: 8px; }
+  #net-table { border-collapse: collapse; font-size: 13px; }
+  #net-table th, #net-table td { padding: 4px 10px; text-align: left; border-bottom: 1px solid #444; }
+  #net-table tr.self td { color: #95ec69; }
+  #net-table tr.stale td { opacity: .45; }
+  #corrupt-row { margin-top: 10px; font-size: 13px; color: #bbb; }
+  #corrupt-sel { background: #444; color: #eee; border: 1px solid #666; border-radius: 6px; padding: 2px 6px; }
+  #typing { padding: 4px 16px; font-size: 13px; color: #07a050; background: #f5f5f5; font-style: italic; min-height: 20px; }
+  main { flex: 1; display: flex; flex-direction: column; background: #f5f5f5; }
+  main header { padding: 14px; background: #fff; border-bottom: 1px solid #ddd; font-weight: 600; }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 65%; padding: 8px 12px; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.08); overflow-wrap: break-word; }
+  .msg .meta { font-size: 11px; color: #999; margin-bottom: 4px; }
+  .msg.self { align-self: flex-end; background: #95ec69; }
+  .msg .state { font-size: 11px; color: #777; margin-left: 6px; }
+  #send-form { display: flex; gap: 8px; padding: 12px; background: #fff; border-top: 1px solid #ddd; }
+  #send-form input { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 15px; }
+  #send-form button { padding: 10px 18px; background: #07c160; color: #fff; border: 0; border-radius: 8px; cursor: pointer; font-size: 15px; }
+  .msg.sys { align-self: center; background: transparent; box-shadow: none; color: #888; font-size: 13px; padding: 2px 8px; }
+  .file-card { display: inline-block; margin-top: 2px; }
+  .file-card .fkind { font-size: 11px; color: #fff; background: #e67e22; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+  .file-card .fkind.secret { background: #8e44ad; }
+  .file-card .fkind.seal { background: #2c3e50; }
+  .file-card button { margin-top: 6px; padding: 4px 12px; background: #07c160; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .file-card .fstatus { font-size: 12px; color: #666; display: block; margin-top: 4px; }
+  .secret-cover { cursor: pointer; color: #8e44ad; font-style: italic; }
+  .burn-note { font-size: 11px; color: #e67e22; }
+  .seal-mark { font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="login-view">
+  <h1>WHATWECHAT</h1>
+  <input id="name" placeholder="Ваше имя" maxlength="64">
+  <button id="login-btn">Войти</button>
+</div>
+<div id="app-view" hidden>
+  <aside>
+    <header><span id="status"></span><span id="me"></span></header>
+    <div id="chat-list"></div>
+    <div id="online-box">
+      <h4>СЕЙЧАС ОНЛАЙН</h4>
+      <div id="online-list"></div>
+    </div>
+    <button id="new-chat">Новый личный чат</button>
+    <button id="net-btn">Сеть</button>
+    <button id="logout">Выйти</button>
+  </aside>
+  <main>
+    <header id="chat-title">Выберите чат</header>
+    <div id="messages"></div>
+    <div id="typing" hidden></div>
+    <form id="send-form">
+      <input id="text" autocomplete="off" placeholder="Сообщение… (/щит, /секрет, /сжечь, /печать)" maxlength="4000">
+      <button type="button" id="file-btn" title="Прикрепить файл">📎</button>
+      <input type="file" id="file-input" hidden>
+      <button type="submit">➤</button>
+    </form>
+  </main>
+</div>
+<div id="net-panel" hidden>
+  <h3>Сетевая сводка</h3>
+  <table id="net-table"></table>
+  <div id="corrupt-row">
+    Искажение канала (симуляция):
+    <select id="corrupt-sel">
+      <option value="0">0%</option>
+      <option value="10">10%</option>
+      <option value="20">20%</option>
+      <option value="30">30%</option>
+    </select>
+  </div>
+</div>
+<script src="/static/shield.js"></script>
+<script>
+// Параметры надёжности из ТЗ:
+const HEARTBEAT_MS = 15000;   // интервал heartbeat — в нём же едет водяная метка
+const ACK_TIMEOUT_MS = 3000;  // нет ack за 3 с — повторяем сообщение с тем же message_id
+
+let user = null;              // {user_id, name}
+let ws = null;
+let currentChat = null;
+const known = {};             // chat_id -> водяная метка known_ts (максимум из увиденного)
+const seenIds = {};           // chat_id -> Map(message_id -> lamport_ts) — набор для оконного счётчика
+const winMin = {};            // chat_id -> нижняя граница окна сверки (приходит от сервера в win)
+const pending = new Map();    // message_id -> {data, timer} — неподтверждённые сообщения
+const seen = new Set();       // уже принятые message_id (идемпотентность на клиенте)
+
+// текстовые команды: /сжечь — сгорание через TTL после отображения;
+// /секрет — квитанция шлём один раз за сессию
+const BURN_TTL_MS = 60000;    // как BURN_TTL_S на сервере
+const burnScheduled = new Set();
+const revealedSecrets = new Set();
+
+function scheduleBurn(m) {
+  // сгорание запускает отображение сообщения (= прочтение)
+  if (burnScheduled.has(m.message_id)) return;
+  burnScheduled.add(m.message_id);
+  setTimeout(() => {
+    if (ws && ws.readyState === 1)
+      ws.send(JSON.stringify({type: "send", message_id: crypto.randomUUID(),
+                              chat_id: m.chat_id,
+                              text: `\x01BDEL|${m.message_id}`}));
+  }, BURN_TTL_MS);
+}
+
+// /печать для текста: невидимый водяной знак (32 бита id читающего)
+// из нулевой ширины U+200B/U+200C между U+2060 — как у файловой /печать
+function zwWatermark(uid) {
+  return "⁠" + uid.toString(2).padStart(32, "0").split("")
+    .map(b => b === "1" ? "‌" : "​").join("") + "⁠";
+}
+
+function noteSeen(m) {
+  // учёт всех известных сообщений (даже фоновых): id -> метка.
+  // По меткам клиент считает, сколько сообщений он видел ВНУТРИ окна
+  // сверки (ts >= winMin): равенство этого числа и размера окна на
+  // сервере означает, что дырок в окне нет (метки уникальны)
+  (seenIds[m.chat_id] ||= new Map()).set(m.message_id, m.lamport_ts ?? 0);
+}
+let messages = [];            // сообщения текущего чата
+
+// телеметрия (сетевой трек): RTT — по паре heartbeat/hb_ack,
+// потери — по пропавшим hb_ack, джиттер — по разнице соседних RTT
+const stats = {name: null, rtt: null, loss: 0, jitter: 0,
+               net: (navigator.connection || {}).effectiveType || "?"};
+let hbSent = 0, hbLost = 0, lastRtt = null, ackTimer = null;
+
+const $ = (id) => document.getElementById(id);
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  return r.json();
+}
+
+// ---------- вход ----------
+
+$("login-btn").onclick = async () => {
+  const name = $("name").value.trim();
+  if (!name) return;
+  const res = await api("/login", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({name})
+  });
+  if (res.error) { alert(res.error); return; }
+  user = res;
+  // sessionStorage — память только этой вкладки: вторая вкладка
+  // всегда начинает с экрана входа и может войти под другим именем
+  sessionStorage.setItem("wwc_user", JSON.stringify(user));
+  enterApp();
+};
+
+const saved = sessionStorage.getItem("wwc_user");
+if (saved) { user = JSON.parse(saved); enterApp(); }
+
+function enterApp() {
+  $("login-view").hidden = true;
+  $("app-view").hidden = false;
+  $("me").textContent = user.name;
+  stats.name = user.name;
+  loadChats();
+  connect();
+}
+
+// ---------- чаты ----------
+
+async function loadChats() {
+  let res;
+  try {
+    res = await api("/chats?user_id=" + user.user_id);
+  } catch (e) {
+    return;   // узел перезагружается — список не очищаем
+  }
+  if (!res.chats) return;
+  const list = $("chat-list");
+  list.innerHTML = "";
+  for (const c of res.chats) {
+    const div = document.createElement("div");
+    div.className = "chat-item" + (currentChat === c.id ? " active" : "");
+    div.textContent = c.name || ("Чат #" + c.id);
+    div.onclick = () => selectChat(c.id, div.textContent);
+    list.appendChild(div);
+  }
+}
+
+$("new-chat").onclick = async () => {
+  const with_name = prompt("Имя пользователя:");
+  if (!with_name) return;
+  const res = await api("/chats/direct", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({user_id: user.user_id, with_name})
+  });
+  if (res.error) { alert(res.error); return; }
+  await loadChats();
+};
+
+$("logout").onclick = () => {
+  sessionStorage.removeItem("wwc_user");   // забываем текущего пользователя
+  location.reload();                        // и возвращаемся на экран входа
+};
+
+async function selectChat(id, name) {
+  currentChat = id;
+  $("chat-title").textContent = name;
+  typingUsers.clear();
+  renderTyping();
+  let res;
+  try {
+    res = await api(`/history?chat_id=${id}&limit=50`);
+  } catch (e) {
+    return;   // узел недоступен — оставляем текущее содержимое как есть
+  }
+  messages = [];
+  // история загружается заново: снимаем дедупликацию ПОКАЗА по этому чату,
+  // иначе ingest() примет ранее показанные сообщения за дубликаты и история
+  // не отрисуется. Оконные счётчики (seenIds/winMin/known) не трогаем —
+  // сверка продолжает работать с тем же состоянием.
+  for (const mid of (seenIds[id] || new Map()).keys()) seen.delete(mid);
+  render();
+  res.messages.forEach(ingest);
+  render();
+  loadChats();
+}
+
+// ---------- догрузка старой истории при прокрутке вверх (тест T12) ----------
+
+let loadingOlder = false;
+
+$("messages").addEventListener("scroll", async () => {
+  const box = $("messages");
+  if (box.scrollTop > 5 || !currentChat || loadingOlder) return;
+  // метка самого старого из загруженных сообщений — граница страницы
+  const oldest = messages.reduce((mn, m) =>
+    (m.lamport_ts !== Infinity && m.lamport_ts < mn) ? m.lamport_ts : mn,
+    Infinity);
+  if (oldest === Infinity) return;
+  loadingOlder = true;
+  const prevH = box.scrollHeight;
+  const res = await api(
+    `/history?chat_id=${currentChat}&before_ts=${oldest}&limit=50`);
+  if (res.messages && res.messages.length) {
+    res.messages.forEach(ingest);
+    render(prevH);   // сохраняем позицию прокрутки
+  }
+  loadingOlder = false;
+});
+
+// ---------- приём и отрисовка ----------
+
+// ---------- /щит: самовосстанавливающиеся сообщения ----------
+// текст кодируется иероглифами с избыточностью Рида–Соломона (shield.js);
+// «искажение канала» ниже — демо-симуляция: заменяет часть символов случайными
+
+let corruptRate = 0;
+
+function corruptText(s) {
+  return [...s].map(ch => Math.random() * 100 < corruptRate
+    ? String.fromCharCode(0x4e00 + Math.floor(Math.random() * 4096))
+    : ch).join("");
+}
+
+function processIncoming(m) {
+  // служебные сообщения (файлы и их события) не искажаем и не декодируем
+  if (m.text.startsWith("\x01")) return m;
+  if (corruptRate > 0) m.text = corruptText(m.text);
+  if (m.text.startsWith(window.Shield.MARK)) {
+    const dec = window.Shield.decode(m.text);
+    m.text = dec !== null ? dec + " 🛡" : m.text + "  ⚠️";
+  }
+  return m;
+}
+
+// ---------- файлы: /секрет, /сжечь, /печать ----------
+// файл и его события — обычные сообщения со служебным префиксом \x01:
+//   \x01F|<file_id>|<kind>|<имя> — карточка файла
+//   \x01O|<file_id> — «получатель открыл файл»
+//   \x01B|<file_id> — «файл уничтожен»
+// Тип сообщения — текст, поэтому весь трек надёжности
+// (ack / повтор / идемпотентность / сверка) работает и для них.
+
+const FILE_KINDS = {secret: {icon: "🔒", label: "секрет"},
+                    burn:   {icon: "🔥", label: "сжечь"},
+                    seal:   {icon: "🖋", label: "печать"}};
+
+function parseSpecial(text) {
+  if (!text || text[0] !== "\x01") return null;
+  const p = text.slice(1).split("|");
+  if (p[0] === "F" && p.length >= 4)
+    return {type: "file", file_id: p[1], kind: p[2], name: p.slice(3).join("|")};
+  if (p[0] === "O") return {type: "opened", file_id: p[1]};
+  if (p[0] === "B") return {type: "burned", file_id: p[1]};
+  // текстовые версии команд: секрет / сжечь / печать
+  if (p[0] === "SEC") return {type: "sectext", text: p.slice(1).join("|")};
+  if (p[0] === "BT") return {type: "burntext", text: p.slice(1).join("|")};
+  if (p[0] === "SEAL") return {type: "sealtext", text: p.slice(1).join("|")};
+  if (p[0] === "OSEC") return {type: "secretopened"};
+  return null;
+}
+
+// индекс файлов текущего чата: file_id -> {name, kind, openedBy, burned}
+function buildFileIndex() {
+  const idx = {};
+  for (const m of messages) {
+    const s = parseSpecial(m.text);
+    if (!s) continue;
+    if (s.type === "file") idx[s.file_id] = {name: s.name, kind: s.kind,
+                                             openedBy: null, burned: false};
+    else if (s.type === "opened" && idx[s.file_id]) idx[s.file_id].openedBy = m.sender_name;
+    else if (s.type === "burned" && idx[s.file_id]) idx[s.file_id].burned = true;
+  }
+  return idx;
+}
+
+function ingest(m) {
+  noteSeen(m);
+  // идемпотентность на клиенте: одно сообщение показываем ровно один раз
+  if (seen.has(m.message_id)) return;
+  seen.add(m.message_id);
+  m = processIncoming(m);
+  messages.push(m);
+  known[m.chat_id] = Math.max(known[m.chat_id] || 0, m.lamport_ts);
+}
+
+function render(keepTop) {
+  // единый порядок у всех участников: (lamport_ts, sender_id)
+  messages.sort((a, b) => (a.lamport_ts - b.lamport_ts) || (a.sender_id - b.sender_id));
+  const fidx = buildFileIndex();
+  const box = $("messages");
+  box.innerHTML = "";
+  for (const m of messages) {
+    const div = document.createElement("div");
+    const self = m.sender_id === user.user_id;
+    const s = parseSpecial(m.text);
+    const ts = m.lamport_ts === Infinity ? "…" : m.lamport_ts;
+    const state = m.pending ? '<span class="state">…</span>' : "";
+    if (s && s.type !== "file") {
+      if (s.type === "sectext") {
+        // /секрет: отправителю — открытый текст, получателю — маска;
+        // клик открывает и шлёт квитанцию (один раз за сессию)
+        if (self) {
+          div.className = "msg self";
+          div.innerHTML =
+            `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+            `${escapeHtml(s.text)} <span class="seal-mark">🔒</span>${state}`;
+        } else {
+          div.className = "msg";
+          div.innerHTML =
+            `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+            `<span class="secret-cover">🔒 Секретное сообщение — ` +
+            `нажмите, чтобы прочитать</span>${state}`;
+          div.querySelector(".secret-cover").onclick = (ev) => {
+            ev.target.textContent = s.text;
+            if (!revealedSecrets.has(m.message_id)) {
+              revealedSecrets.add(m.message_id);
+              sendMessage(`\x01OSEC|${m.message_id}`);
+            }
+          };
+        }
+      } else if (s.type === "burntext") {
+        // /сжечь: сгорание через TTL после отображения
+        div.className = "msg" + (self ? " self" : "");
+        div.innerHTML =
+          `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+          `🔥 ${escapeHtml(s.text)} ` +
+          `<span class="burn-note">(сгорит через ${BURN_TTL_MS / 1000} с)</span>${state}`;
+        scheduleBurn(m);
+      } else if (s.type === "sealtext") {
+        // /печать: у читающего в текст встраивается невидимый знак с его id
+        div.className = "msg" + (self ? " self" : "");
+        div.innerHTML =
+          `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+          `${escapeHtml(s.text)} <span class="seal-mark">🖨</span>` +
+          `${self ? "" : zwWatermark(user.user_id)}${state}`;
+      } else if (s.type === "secretopened") {
+        div.className = "msg sys";
+        div.textContent =
+          `🔓 ${m.sender_name} прочитал(а) секретное сообщение · #${ts}`;
+      } else {
+        // служебное событие — компактная системная строка по центру
+        const f = fidx[s.file_id];
+        const name = f ? ` «${escapeHtml(f.name)}»` : "";
+        div.className = "msg sys";
+        div.textContent = s.type === "opened"
+          ? `🔓 ${m.sender_name} открыл${name || " файл"} · #${ts}`
+          : `🔥 файл${name} уничтожен · #${ts}`;
+      }
+    } else if (s) {
+      // карточка файла
+      const k = FILE_KINDS[s.kind] || {icon: "📎", label: s.kind};
+      const f = fidx[s.file_id];
+      div.className = "msg" + (self ? " self" : "");
+      let body = `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>` +
+        `<div class="file-card">${k.icon} <b>${escapeHtml(s.name)}</b>` +
+        `<span class="fkind ${s.kind}">${k.label}</span><br>`;
+      if (f && f.burned) {
+        body += `<span class="fstatus">🔥 уничтожен</span>`;
+      } else if (self) {
+        body += f && f.openedBy
+          ? `<span class="fstatus">✓ открыт: ${escapeHtml(f.openedBy)}</span>`
+          : `<span class="fstatus">ожидает открытия</span>`;
+        body += ` <button data-fid="${s.file_id}">Скачать</button>`;
+      } else {
+        body += `<button data-fid="${s.file_id}">Открыть</button>`;
+      }
+      body += `</div>${state}`;
+      div.innerHTML = body;
+      const btn = div.querySelector("button[data-fid]");
+      if (btn) btn.onclick = () => openFile(btn.dataset.fid);
+    } else {
+      div.className = "msg" + (self ? " self" : "");
+      div.innerHTML =
+        `<div class="meta">${escapeHtml(m.sender_name)} · #${ts}</div>${escapeHtml(m.text)}${state}`;
+    }
+    box.appendChild(div);
+  }
+  // keepTop — прежняя высота контента: после догрузки старой истории
+  // оставляем вьюпорт на тех же сообщениях, а не прыгаем вниз
+  box.scrollTop = keepTop ? box.scrollHeight - keepTop : box.scrollHeight;
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c =>
+    ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+// событие «сообщение сгорело» — убираем его из истории на экране
+function onDel(data) {
+  const i = messages.findIndex(m => m.message_id === data.message_id);
+  if (i >= 0) {
+    messages.splice(i, 1);
+    render();
+  }
+  const map = seenIds[data.chat_id];
+  if (map) map.delete(data.message_id);
+  seen.delete(data.message_id);
+}
+
+// ---------- соединение ----------
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws?user_id=${user.user_id}`);
+  ws.onopen = () => {
+    $("status").classList.add("online");
+    // после переподключения освежаем список чатов и историю текущего
+    loadChats();
+    if (currentChat) selectChat(currentChat, $("chat-title").textContent);
+    sendHeartbeat();  // при подключении сразу сверяемся и догружаем пропущенное
+  };
+  ws.onclose = () => {
+    $("status").classList.remove("online");
+    setTimeout(connect, 1000);  // автоматическое переподключение
+  };
+  ws.onmessage = (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.type === "ack") onAck(data);
+    else if (data.type === "message") onMessage(data.message);
+    else if (data.type === "sync") data.messages.forEach(onMessage);
+    else if (data.type === "idlist") onIdList(data);
+    else if (data.type === "win") onWin(data);
+    else if (data.type === "del") onDel(data);
+    else if (data.type === "hb_ack") onHbAck(data);
+    else if (data.type === "netsummary") renderNet(data.rows);
+    else if (data.type === "typing") onTyping(data);
+    else if (data.type === "presence") renderPresence(data.users);
+  };
+}
+
+function onAck(data) {
+  const p = pending.get(data.message_id);
+  if (p) { clearInterval(p.timer); pending.delete(data.message_id); }
+  const m = messages.find(x => x.message_id === data.message_id);
+  if (m) { m.lamport_ts = data.lamport_ts; m.pending = false; render(); }
+  const chatId = m ? m.chat_id : (p ? p.data.chat_id : null);
+  if (chatId != null) {
+    known[chatId] = Math.max(known[chatId] || 0, data.lamport_ts);
+    // своё подтверждённое сообщение — тоже часть окна сверки
+    noteSeen({chat_id: chatId, message_id: data.message_id, lamport_ts: data.lamport_ts});
+  }
+}
+
+function onMessage(m) {
+  if (m.chat_id !== currentChat) {
+    // чат не открыт: учитываем в счётчике и поднимаем водяную метку,
+    // само сообщение придёт в истории при открытии чата
+    noteSeen(m);
+    known[m.chat_id] = Math.max(known[m.chat_id] || 0, m.lamport_ts);
+    return;
+  }
+  ingest(m);
+  render();
+}
+
+function onIdList(data) {
+  // строгая сверка: сервер прислал все message_id окна сверки —
+  // вычисляем разность множеств и запрашиваем недостающие
+  const have = seenIds[data.chat_id] || new Map();
+  const missing = data.ids.filter(id => !have.has(id));
+  if (missing.length && ws.readyState === 1) {
+    ws.send(JSON.stringify({type: "fetch", chat_id: data.chat_id,
+                            ids: missing.slice(0, 500)}));
+  }
+}
+
+function onWin(data) {
+  // параметры окон сверки от сервера: {chat_id: [win_min_ts, window_cnt]} —
+  // к следующему heartbeat счётчик считаем только внутри окна (ts >= win_min_ts)
+  for (const [cid, w] of Object.entries(data.win)) winMin[cid] = w[0];
+}
+
+// ---------- отправка ----------
+
+// отправка любого сообщения (текст, карточка файла, служебное событие) —
+// единый трек: message_id → ack → повтор каждые 3 с с тем же id
+function sendMessage(text, display) {
+  const id = crypto.randomUUID();   // идентичность объекта-сообщения
+  seen.add(id);
+  messages.push({message_id: id, chat_id: currentChat, sender_id: user.user_id,
+                 sender_name: user.name, text: display || text,
+                 lamport_ts: Infinity, pending: true});
+  render();
+  const data = {type: "send", message_id: id, chat_id: currentChat, text};
+  if (ws.readyState === 1) ws.send(JSON.stringify(data));
+  // retry: каждые 3 с повторяем с ТЕМ ЖЕ message_id, пока не придёт ack;
+  // дубликат на сервере отсечёт ON CONFLICT DO NOTHING
+  const timer = setInterval(() => {
+    if (ws.readyState === 1) ws.send(JSON.stringify(data));
+  }, ACK_TIMEOUT_MS);
+  pending.set(id, {data, timer});
+}
+
+$("send-form").onsubmit = (e) => {
+  e.preventDefault();
+  let text = $("text").value.trim();
+  if (!text || !currentChat) return;
+  // файловая команда без текста: то же действие, что и кнопка 📎 —
+  // открываем выбор файла, а пустую «команду» в чат не отправляем
+  const kinds = {"/секрет": "secret", "/сжечь": "burn", "/печать": "seal"};
+  if (kinds[text] !== undefined) {
+    pendingFileKind = kinds[text];
+    $("text").value = "";
+    sendTyping("");
+    $("file-input").click();
+    return;
+  }
+  // текстовые версии команд: /секрет, /сжечь, /печать <текст> —
+  // тот же эффект, что и у файловых версий, но для сообщения
+  const tcmd = {"/секрет ": ["\x01SEC|", " 🔒"],
+                "/сжечь ": ["\x01BT|", " 🔥"],
+                "/печать ": ["\x01SEAL|", " 🖨"]};
+  for (const [prefix, [wire, mark]] of Object.entries(tcmd)) {
+    if (text.startsWith(prefix)) {
+      const plain = text.slice(prefix.length).trim();
+      if (!plain) return;
+      $("text").value = "";
+      sendTyping("");
+      sendMessage(wire + plain, plain + mark);
+      return;
+    }
+  }
+  $("text").value = "";
+  sendTyping("");
+  let display = null;
+  if (text.startsWith("/щит ")) {
+    // команда /щит: кодируем сообщение в самовосстанавливающийся вид
+    const plain = text.slice(5).trim();
+    const enc = window.Shield.encode(plain);
+    if (!enc) { alert("не удалось закодировать сообщение"); return; }
+    display = plain + " 🛡";
+    text = enc;
+  }
+  sendMessage(text, display);
+};
+
+// ---------- файлы: загрузка и открытие ----------
+
+let pendingFileKind = null;
+
+$("file-btn").onclick = () => {
+  if (!currentChat) return;
+  // команда — первое слово ввода; остальное (если есть) игнорируем
+  const cmd = $("text").value.trim().split(/\s+/)[0];
+  const kinds = {"/секрет": "secret", "/сжечь": "burn", "/печать": "seal"};
+  pendingFileKind = kinds[cmd] || null;
+  if (!pendingFileKind) {
+    alert("Сначала введите команду: /секрет, /сжечь или /печать — затем нажмите 📎");
+    return;
+  }
+  $("file-input").click();
+};
+
+$("file-input").onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f || !pendingFileKind) return;
+  if (f.size > 10 * 1024 * 1024) { alert("Файл больше 10 МБ"); return; }
+  const fd = new FormData();
+  fd.append("file", f);
+  const r = await fetch(
+    `/files?user_id=${user.user_id}&chat_id=${currentChat}&kind=${pendingFileKind}`,
+    {method: "POST", body: fd});
+  if (!r.ok) {
+    let msg = "Ошибка загрузки: HTTP " + r.status;
+    try { msg = (await r.json()).error || msg; } catch (e) {}
+    alert(msg);
+    return;
+  }
+  const res = await r.json();
+  if (res.error) { alert(res.error); return; }
+  $("text").value = "";
+  sendTyping("");
+  sendMessage(`\x01F|${res.file_id}|${pendingFileKind}|${res.name}`);
+};
+
+// открытие файла: скачивание → служебное событие «открыл» обычным сообщением;
+// для /сжечь — по таймеру событие «уничтожен» (сервер удалит файл из базы)
+async function openFile(fid) {
+  const r = await fetch(`/files/${fid}?user_id=${user.user_id}`);
+  if (r.status === 410) { alert("Файл уничтожен"); render(); return; }
+  if (!r.ok) { alert("Ошибка загрузки файла"); return; }
+  const ttl = parseInt(r.headers.get("X-Burn-Ttl") || "0");
+  const fidx = buildFileIndex();
+  const name = (fidx[fid] && fidx[fid].name) || "file";
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+  sendMessage(`\x01O|${fid}`);
+  if (ttl > 0) {
+    // клиент получателя удаляет файл локально по таймеру и сообщает об этом
+    // обычным сообщением — сервер по нему уберёт файл из хранилища
+    setTimeout(() => sendMessage(`\x01B|${fid}`), ttl * 1000);
+  }
+}
+
+// ---------- heartbeat: сверка по водяной метке + телеметрия ----------
+
+function sendHeartbeat() {
+  if (!ws || ws.readyState !== 1) return;
+  hbSent++;
+  // оконный счётчик: только сообщения внутри окна сверки (ts >= winMin).
+  // Вместе со счётчиком шлём границу окна, которую использовали, —
+  // если окно на сервере уже сдвинулось, сравнение счётчиков было бы
+  // сравнением РАЗНЫХ множеств (равные числа — разные сообщения)
+  const counts = {};
+  for (const [cid, map] of Object.entries(seenIds)) {
+    const wm = winMin[cid] || 0;
+    let n = 0;
+    for (const ts of map.values()) if (ts >= wm) n++;
+    counts[cid] = [n, wm];
+  }
+  ws.send(JSON.stringify({type: "heartbeat", known, counts, t0: Date.now(), stats}));
+  clearTimeout(ackTimer);
+  ackTimer = setTimeout(() => {
+    // hb_ack не пришёл за 5 с — heartbeat считаем потерянным
+    hbLost++;
+    stats.loss = Math.round(hbLost / hbSent * 100);
+  }, 5000);
+}
+setInterval(sendHeartbeat, HEARTBEAT_MS);
+
+function onHbAck(data) {
+  clearTimeout(ackTimer);
+  const rtt = Date.now() - data.t0;
+  stats.jitter = lastRtt === null ? 0 : Math.abs(rtt - lastRtt);
+  stats.rtt = rtt;
+  lastRtt = rtt;
+  stats.loss = Math.round(hbLost / hbSent * 100);
+}
+
+// ---------- сетевая сводка ----------
+
+function renderNet(rows) {
+  const t = $("net-table");
+  t.innerHTML = "<tr><th></th><th>RTT</th><th>потери</th><th>джиттер</th><th>сеть</th></tr>";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    if (r.user_id === user.user_id) tr.className = "self";
+    // замер не обновлялся дольше 3 интервалов heartbeat (например, недоступен
+    // Redis и участник сидит на другом узле) — строка приглушается, но остаётся
+    // видна как последнее известное значение
+    if (r.stale) tr.className += " stale";
+    tr.innerHTML = `<td>${escapeHtml(r.name || "?")}${r.stale ? " ⌛" : ""}</td>` +
+      `<td>${r.rtt ?? "—"} ms</td><td>${r.loss}%</td>` +
+      `<td>${r.jitter ?? "—"} ms</td><td>${r.net}</td>`;
+    t.appendChild(tr);
+  }
+}
+
+$("net-btn").onclick = () => { $("net-panel").hidden = !$("net-panel").hidden; };
+$("corrupt-sel").onchange = (e) => { corruptRate = parseInt(e.target.value); };
+
+// ---------- кто онлайн (эфемерные данные, latest-wins) ----------
+
+function renderPresence(users) {
+  const list = $("online-list");
+  list.innerHTML = "";
+  for (const u of users) {
+    const div = document.createElement("div");
+    div.className = "online-item" + (u.user_id === user.user_id ? " self" : "");
+    div.textContent = u.name + (u.user_id === user.user_id ? " (вы)" : "");
+    list.appendChild(div);
+  }
+}
+
+// ---------- трансляция ввода (эфемерный поток, latest-wins) ----------
+
+const typingUsers = new Map();   // user_id -> {name, text, timer}
+let typingDebounce = null;
+
+function sendTyping(txt) {
+  if (ws && ws.readyState === 1 && currentChat) {
+    ws.send(JSON.stringify({type: "typing", chat_id: currentChat, text: txt}));
+  }
+}
+
+function queueTyping(txt) {
+  // дебаунс: шлём последнее состояние буфера, а не каждое событие
+  clearTimeout(typingDebounce);
+  typingDebounce = setTimeout(() => sendTyping(txt), 150);
+}
+
+// composition events — буфер IME: для китайского ввода это набираемый пиньинь
+["compositionstart", "compositionupdate", "input", "compositionend"].forEach(ev =>
+  $("text").addEventListener(ev, (e) => {
+    if (ev === "compositionstart") return;
+    const txt = ev.startsWith("composition") ? (e.data || $("text").value) : $("text").value;
+    queueTyping(txt);
+  }));
+
+function onTyping(t) {
+  if (t.chat_id !== currentChat || t.user_id === user.user_id) return;
+  const prev = typingUsers.get(t.user_id);
+  if (prev) clearTimeout(prev.timer);
+  t.timer = setTimeout(() => { typingUsers.delete(t.user_id); renderTyping(); }, 3000);
+  typingUsers.set(t.user_id, t);
+  renderTyping();
+}
+
+function renderTyping() {
+  const parts = [...typingUsers.values()].filter(t => t.text)
+    .map(t => `${escapeHtml(t.name)}: ${escapeHtml(t.text)}`);
+  $("typing").textContent = parts.join("     ");
+  $("typing").hidden = parts.length === 0;
+}
+</script>
+</body>
+</html>
